@@ -1,0 +1,72 @@
+# Rumble Roses XX for Windows (ROG Xbox Ally X) - settings
+# Edit with Notepad, save, then start the game again. true/false, numbers, "text".
+
+# ---- Screen ----
+fullscreen = true
+# 1 = the Xbox 360's 720p, 2 = 1440p (sharper, more GPU), 3 = 4K-class
+resolution_scale = 1
+# Keep the 16:9 picture centred with black bars (set false with rrxx_ultrawide)
+present_letterbox = true
+vsync = true
+# 0 = no cap. 60 is the game's own speed.
+fps_cap = 0
+vblank_hz = 60
+
+# ---- Graphics engine (same tuning as the Android port) ----
+gpu_plugin = "xenos"
+graphics_backend = "vulkan"
+render_target_path_vulkan = "fbo"
+native_2x_msaa = false
+async_shader_compilation = true
+store_shaders = true
+texture_cache_memory_limit_soft = 1024
+texture_cache_memory_limit_hard = 3072
+clear_memory_page_state = false
+readback_memexport = true
+readback_memexport_fast = true
+readback_resolve = "none"
+gpu_allow_invalid_fetch_constants = true
+host_present_from_non_ui_thread = true
+
+# ---- Audio ----
+xma_decoder = "new"
+use_dedicated_xma_thread = false
+audio_maxqframes = 16
+
+# ---- Controllers / players ----
+input_backend = "sdl"
+mnk_mode = false
+# All "auto" = every pad drives player 1 (like the phone default).
+# For 2 players set input_merge_controllers = false and e.g.
+#   input_player1 = "pad1"   input_player2 = "pad2"
+# (pad1 is the Ally's built-in controller, pad2 the next one you connect)
+input_merge_controllers = true
+input_player1 = "auto"
+input_player2 = "auto"
+input_player3 = "auto"
+input_player4 = "auto"
+
+# ---- Wi-Fi network play (experimental; phones and PCs on the same Wi-Fi) ----
+net_play = false
+
+# ---- Rumble-XX patches ----
+rrxx_blur_off = false
+rrxx_bloom = 0
+rrxx_no_weapon_icons = false
+rrxx_no_queen_banner = false
+rrxx_no_crowds = false
+rrxx_ultrawide = false
+
+# ---- DLC (folder with the 4B4E07D1\00000002 packages) ----
+dlc_package_path = "__DLC__"
+
+# ---- ReShade (put .fx files in reshade\Shaders, list techniques in the preset) ----
+reshade_enabled = false
+reshade_path = "__ROOT__\\reshade"
+reshade_preset = "__ROOT__\\reshade\\ReShadePreset.ini"
+
+# ---- Logs ----
+log_file = "__ROOT__\\logs\\rrxx.log"
+log_level = "info"
+log_flush_interval = 1
+mount_cache = true

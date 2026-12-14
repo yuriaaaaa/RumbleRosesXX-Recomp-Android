@@ -44,6 +44,10 @@
 // NOTE: must be included last as it expects windows.h to already be included.
 #define _WINSOCK_DEPRECATED_NO_WARNINGS  // inet_addr
 #include <winsock2.h>                    // NOLINT(build/include_order)
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "ws2_32.lib")
 #elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -76,31 +80,99 @@ namespace xam {
 using namespace rex::system;
 using namespace rex::system::xam;
 
-// The phone's IPv4 address in network byte order, preferring Wi-Fi (wlan*).
-// 0 when there is no usable interface.
-uint32_t NetPlayLocalAddress() {
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
-  ifaddrs* list = nullptr;
-  if (getifaddrs(&list) != 0) {
-    return 0;
+// Net play socket helpers: one code path for POSIX (Android/Linux) and Winsock.
+#if REX_PLATFORM_WIN32
+using np_sock = SOCKET;
+static bool np_valid(np_sock s) { return s != INVALID_SOCKET; }
+static void np_close(np_sock s) { closesocket(s); }
+static int np_errno() { return WSAGetLastError(); }
+static void np_set_timeout(np_sock s, int ms) {
+  DWORD v = DWORD(ms);
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&v), sizeof(v));
+}
+static void np_winsock_init() {
+  static bool done = [] {
+    WSADATA d;
+    return WSAStartup(MAKEWORD(2, 2), &d) == 0;
+  }();
+  (void)done;
+}
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+using np_sock = int;
+static bool np_valid(np_sock s) { return s >= 0; }
+static void np_close(np_sock s) { close(s); }
+static int np_errno() { return errno; }
+static void np_set_timeout(np_sock s, int ms) {
+  timeval tv{ms / 1000, (ms % 1000) * 1000};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
+static void np_winsock_init() {}
+#endif
+
+struct NpIface {
+  uint32_t addr;   // network byte order
+  uint32_t bcast;  // network byte order, 0 if none
+  bool wifi;
+};
+
+// Up, non-loopback IPv4 interfaces.
+static std::vector<NpIface> NpInterfaces() {
+  std::vector<NpIface> out;
+#if REX_PLATFORM_WIN32
+  ULONG size = 16 * 1024;
+  std::vector<uint8_t> buf(size);
+  ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  auto* aa = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+  ULONG r = GetAdaptersAddresses(AF_INET, flags, nullptr, aa, &size);
+  if (r == ERROR_BUFFER_OVERFLOW) {
+    buf.resize(size);
+    aa = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+    r = GetAdaptersAddresses(AF_INET, flags, nullptr, aa, &size);
   }
-  uint32_t best = 0;
-  bool best_is_wifi = false;
+  if (r != NO_ERROR) return out;
+  for (auto* a = aa; a; a = a->Next) {
+    if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+    // Skip virtual adapters (Hyper-V / WSL / VPN) that have no gateway.
+    if (!a->FirstGatewayAddress) continue;
+    for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+      if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET) continue;
+      uint32_t ip = reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr)->sin_addr.s_addr;
+      uint32_t mask = u->OnLinkPrefixLength >= 32
+                          ? 0xFFFFFFFFu
+                          : htonl(~(0xFFFFFFFFu >> u->OnLinkPrefixLength));
+      out.push_back({ip, (ip & mask) | ~mask, a->IfType == IF_TYPE_IEEE80211});
+    }
+  }
+#elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+  ifaddrs* list = nullptr;
+  if (getifaddrs(&list) != 0) return out;
   for (ifaddrs* it = list; it; it = it->ifa_next) {
     if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET) continue;
     if (!(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK)) continue;
-    uint32_t addr = reinterpret_cast<sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr;
-    bool is_wifi = it->ifa_name && std::strncmp(it->ifa_name, "wlan", 4) == 0;
-    if (!best || (is_wifi && !best_is_wifi)) {
-      best = addr;
-      best_is_wifi = is_wifi;
+    uint32_t bcast = 0;
+    if ((it->ifa_flags & IFF_BROADCAST) && it->ifa_broadaddr) {
+      bcast = reinterpret_cast<sockaddr_in*>(it->ifa_broadaddr)->sin_addr.s_addr;
     }
+    out.push_back({reinterpret_cast<sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr, bcast,
+                   it->ifa_name && std::strncmp(it->ifa_name, "wlan", 4) == 0});
   }
   freeifaddrs(list);
-  return best;
-#else
-  return 0;
 #endif
+  return out;
+}
+
+// This device's IPv4 address in network byte order, preferring Wi-Fi.
+// 0 when there is no usable interface.
+uint32_t NetPlayLocalAddress() {
+  uint32_t best = 0;
+  bool best_is_wifi = false;
+  for (const auto& i : NpInterfaces()) {
+    if (!best || (i.wifi && !best_is_wifi)) {
+      best = i.addr;
+      best_is_wifi = i.wifi;
+    }
+  }
+  return best;
 }
 
 // POSIX errno -> Winsock error, so titles polling non-blocking sockets see
@@ -167,45 +239,44 @@ std::atomic<bool> g_host_running{false};
 std::thread g_host_thread;
 
 void HostLoop() {
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
-  int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  if (fd < 0) {
-    REXKRNL_ERROR("[net] discovery: socket failed ({})", errno);
+  np_winsock_init();
+  np_sock fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (!np_valid(fd)) {
+    REXKRNL_ERROR("[net] discovery: socket failed ({})", np_errno());
     return;
   }
   int one = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-  setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
-  timeval tv{0, 200000};
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
+  setsockopt(fd, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&one), sizeof(one));
+  np_set_timeout(fd, 200);
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(kNetPlayDiscoveryPort);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    REXKRNL_ERROR("[net] discovery: bind {} failed ({})", kNetPlayDiscoveryPort, errno);
-    close(fd);
+    REXKRNL_ERROR("[net] discovery: bind {} failed ({})", kNetPlayDiscoveryPort, np_errno());
+    np_close(fd);
     return;
   }
   REXKRNL_INFO("[net] discovery: hosting, answering probes on UDP {}", kNetPlayDiscoveryPort);
   while (g_host_running) {
-    uint8_t buf[64];
+    char buf[64];
     sockaddr_in from{};
     socklen_t from_len = sizeof(from);
-    ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+    int n = int(recvfrom(fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len));
     if (n < 4 || std::memcmp(buf, "RRXQ", 4) != 0) continue;
     std::vector<uint8_t> reply = {'R', 'R', 'X', 'R'};
     {
       std::lock_guard<std::mutex> lock(g_host_mutex);
       reply.insert(reply.end(), g_host_blob.begin(), g_host_blob.end());
     }
-    sendto(fd, reply.data(), reply.size(), 0, reinterpret_cast<sockaddr*>(&from), from_len);
+    sendto(fd, reinterpret_cast<const char*>(reply.data()), int(reply.size()), 0,
+           reinterpret_cast<sockaddr*>(&from), from_len);
     char text[INET_ADDRSTRLEN] = {};
     inet_ntop(AF_INET, &from.sin_addr, text, sizeof(text));
     REXKRNL_INFO("[net] discovery: answered probe from {}", text);
   }
-  close(fd);
-#endif
+  np_close(fd);
 }
 }  // namespace
 
@@ -229,27 +300,18 @@ void NetPlayHostStop() {
 
 std::vector<NetPlayAdvert> NetPlaySearch(int timeout_ms) {
   std::vector<NetPlayAdvert> found;
-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
-  int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  if (fd < 0) return found;
+  np_winsock_init();
+  np_sock fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (!np_valid(fd)) return found;
   int one = 1;
-  setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
-  timeval tv{0, 100000};
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&one), sizeof(one));
+  np_set_timeout(fd, 100);
 
   // Probe the limited broadcast and every interface's directed broadcast;
   // some Wi-Fi drivers drop one or the other.
   std::vector<uint32_t> targets = {htonl(INADDR_BROADCAST)};
-  ifaddrs* list = nullptr;
-  if (getifaddrs(&list) == 0) {
-    for (ifaddrs* it = list; it; it = it->ifa_next) {
-      if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET) continue;
-      if (!(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK)) continue;
-      if ((it->ifa_flags & IFF_BROADCAST) && it->ifa_broadaddr) {
-        targets.push_back(reinterpret_cast<sockaddr_in*>(it->ifa_broadaddr)->sin_addr.s_addr);
-      }
-    }
-    freeifaddrs(list);
+  for (const auto& i : NpInterfaces()) {
+    if (i.bcast) targets.push_back(i.bcast);
   }
   uint32_t self = NetPlayLocalAddress();
   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -265,10 +327,10 @@ std::vector<NetPlayAdvert> NetPlaySearch(int timeout_ms) {
       }
       next_probe += std::chrono::milliseconds(300);
     }
-    uint8_t buf[2048];
+    char buf[2048];
     sockaddr_in from{};
     socklen_t from_len = sizeof(from);
-    ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+    int n = int(recvfrom(fd, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len));
     if (n < 4 || std::memcmp(buf, "RRXR", 4) != 0) continue;
     if (from.sin_addr.s_addr == self) continue;
     bool seen = std::any_of(found.begin(), found.end(), [&](const NetPlayAdvert& a) {
@@ -277,14 +339,13 @@ std::vector<NetPlayAdvert> NetPlaySearch(int timeout_ms) {
     if (seen) continue;
     NetPlayAdvert advert;
     advert.ip = from.sin_addr.s_addr;
-    advert.blob.assign(buf + 4, buf + n);
+    advert.blob.assign(reinterpret_cast<uint8_t*>(buf) + 4, reinterpret_cast<uint8_t*>(buf) + n);
     char text[INET_ADDRSTRLEN] = {};
     inet_ntop(AF_INET, &from.sin_addr, text, sizeof(text));
     REXKRNL_INFO("[net] discovery: found a session hosted by {}", text);
     found.push_back(std::move(advert));
   }
-  close(fd);
-#endif
+  np_close(fd);
   return found;
 }
 

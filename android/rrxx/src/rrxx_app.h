@@ -13,6 +13,8 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <string>
 #include <memory>
 
 #include <rex/cvar.h>
@@ -54,6 +56,30 @@ class RrxxApp : public rex::ReXApp {
     if (const char* cfg = std::getenv("REX_CONFIG_PATH"); cfg && *cfg) {
       paths.config_path = cfg;
     }
+#ifdef _WIN32
+    // Windows (ROG Ally X): everything lives next to the exe, so a double click is enough.
+    //   game\            the extracted disc (default.xex, pac\, movies\, music\), or
+    //   game_path.txt    one line with the folder of the extracted disc somewhere else
+    //   user\            saves and profile;  cache\  shader cache
+    const auto exe_dir = paths.config_path.parent_path();
+    if (paths.game_data_root.empty()) {
+      std::filesystem::path game = exe_dir / "game";
+      std::ifstream redirect(exe_dir / "game_path.txt");
+      std::string line;
+      if (redirect && std::getline(redirect, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '"')) line.pop_back();
+        while (!line.empty() && (line.front() == ' ' || line.front() == '"')) line.erase(0, 1);
+        if (!line.empty()) game = std::filesystem::u8path(line);
+      }
+      paths.game_data_root = game;
+    }
+    if (REXCVAR_GET(user_data_root).empty()) {
+      paths.user_data_root = exe_dir / "user";
+    }
+    if (REXCVAR_GET(cache_root).empty()) {
+      paths.cache_root = exe_dir / "cache";
+    }
+#endif
   }
 
   // Rumble-XX patches chosen in the launcher (rrxx_* cvars): code-patch switches and the two

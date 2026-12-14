@@ -16,6 +16,12 @@
 
 #include <setjmp.h>
 
+// Windows (MSVC CRT): _setjmp is the setjmp intrinsic; longjmp unwinds the host frames
+// with RtlUnwind instead of jumping straight there, which lands in the same place.
+#if defined(_WIN32) && !defined(_longjmp)
+#define _longjmp longjmp
+#endif
+
 #include <cstdint>
 
 #include <rex/logging.h>

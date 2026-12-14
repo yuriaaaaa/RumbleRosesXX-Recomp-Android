@@ -120,7 +120,18 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr, 
   }
   int ret = setsockopt(native_handle_, native_level, native_opt, &value, sizeof(value));
 #else
-  int ret = setsockopt(native_handle_, level, optname, (char*)optval_ptr, optlen);
+  // Guests pass big-endian values. Winsock numbers match the Xbox's, so only
+  // the 4-byte integer options need swapping; linger (two u16s) is ignored.
+  if (level == 0xFFFF && optname == 0x0080) {
+    return X_STATUS_SUCCESS;
+  }
+  int ret;
+  if (optlen == 4) {
+    uint32_t value = rex::memory::load_and_swap<uint32_t>(optval_ptr);
+    ret = setsockopt(native_handle_, level, optname, reinterpret_cast<char*>(&value), 4);
+  } else {
+    ret = setsockopt(native_handle_, level, optname, (char*)optval_ptr, optlen);
+  }
 #endif
   if (ret < 0) {
     // TODO: WSAGetLastError()
