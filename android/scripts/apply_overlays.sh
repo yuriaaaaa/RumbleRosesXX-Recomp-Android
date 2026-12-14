@@ -55,6 +55,7 @@ for rel in \
     src/ui/CMakeLists.txt \
     cmake/rex_pch.cmake \
     include/rex/string/numeric.h \
+    include/rex/platform/fpscr.h \
     include/rex/chrono/chrono.h \
     src/core/timer_queue.cpp \
     src/core/CMakeLists.txt \

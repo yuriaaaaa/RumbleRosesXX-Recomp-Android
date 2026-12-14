@@ -6,6 +6,9 @@ your own disc, so don't share it.
 
 Play: double-click RumbleRosesXX.exe (or the Desktop / Start menu shortcut).
 
+Keep the game files on an internal SSD: a USB hard drive spins down when idle and the
+game then freezes for ~2.5 s while it spins back up.
+
 Files
   rrxx.toml          all settings (open with Notepad). Fullscreen, resolution, players, net play, patches.
   game_path.txt      where the game files are (the extracted disc folder with default.xex).

@@ -11,6 +11,10 @@ vsync = true
 # 0 = no cap. 60 is the game's own speed.
 fps_cap = 0
 vblank_hz = 60
+# No tearing: FIFO (vsync) or mailbox; immediate tears in the videos.
+vulkan_allow_present_mode_immediate = false
+vulkan_allow_present_mode_mailbox = true
+vulkan_allow_present_mode_fifo_relaxed = false
 
 # ---- Graphics engine (same tuning as the Android port) ----
 gpu_plugin = "xenos"
