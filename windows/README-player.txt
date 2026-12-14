@@ -5,12 +5,18 @@ built for Windows x64 with the Vulkan renderer. Private build: it contains code 
 your own disc, so don't share it.
 
 Play: double-click RumbleRosesXX.exe (or the Desktop / Start menu shortcut).
+The settings launcher opens first: D-pad (or arrows / touch) to pick a setting, A (Enter) to
+change it, then Play (Start button). Settings marked "(restarts the window)" make the game
+start again by itself once you press Play.
+
+In game: hold Start + Select (View + Menu) together for "Quit the game?" - Exit or Continue.
+B also means Continue.
 
 Keep the game files on an internal SSD: a USB hard drive spins down when idle and the
 game then freezes for ~2.5 s while it spins back up.
 
 Files
-  rrxx.toml          all settings (open with Notepad). Fullscreen, resolution, players, net play, patches.
+  rrxx.toml          all settings (the launcher edits it; Notepad works too). Fullscreen, resolution, players, net play, patches.
   game_path.txt      where the game files are (the extracted disc folder with default.xex).
                      If you'd rather keep a copy here, put the disc files in a "game" folder and delete this file.
   user\              your saves and profile (created on first start)

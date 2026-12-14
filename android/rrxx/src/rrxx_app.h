@@ -26,6 +26,10 @@
 #include <rex/system/gpu_plugin.h>
 
 #include "rrxx_patches.h"
+#ifdef _WIN32
+#include <rex/input/input_system.h>
+#include "rrxx_launcher_win.h"
+#endif
 
 // The launcher writes graphics_backend = "any" (WET's game_cvars.h defines it the same way).
 REXCVAR_DEFINE_STRING(graphics_backend, "any", "GPU",
@@ -81,6 +85,57 @@ class RrxxApp : public rex::ReXApp {
     }
 #endif
   }
+
+#ifdef _WIN32
+  // Windows: the settings launcher comes up first (window and ImGui are live, the runtime isn't
+  // built yet). Play saves rrxx.toml and starts the game; a window/renderer change restarts the
+  // exe with RRXX_SKIP_LAUNCHER=1 so the new settings take effect.
+  std::optional<rex::PathConfig> OnFinalizePaths(
+      const rex::PathConfig& defaults, std::function<void(rex::PathConfig)> resume) override {
+    const char* skip = std::getenv("RRXX_SKIP_LAUNCHER");
+    if ((skip && *skip == '1') || !imgui_drawer()) {
+      SetEnvironmentVariableW(L"RRXX_SKIP_LAUNCHER", nullptr);
+      return defaults;
+    }
+    new rrxx_win::LauncherDialog(
+        imgui_drawer(), defaults.config_path,
+        [this, defaults, resume](bool restart) {
+          if (restart) {
+            rrxx_win::RelaunchSkippingLauncher();
+            app_context().CallInUIThreadDeferred([this] { CloseWindow(); });
+            return;
+          }
+          app_context().CallInUIThreadDeferred([defaults, resume] { resume(defaults); });
+        },
+        [this] { app_context().CallInUIThreadDeferred([this] { CloseWindow(); }); });
+    return std::nullopt;
+  }
+
+  // Start + Back held together on any pad: "Quit the game?" with Exit / Continue.
+  void OnPostLaunchModule(rex::system::XThread*) override {
+    quit_watcher_ = std::make_unique<rrxx_win::QuitWatcher>([this] {
+      app_context().CallInUIThread([this] {
+        if (!imgui_drawer()) return;
+        auto* input = runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system())
+                                : nullptr;
+        new rrxx_win::QuitDialog(
+            imgui_drawer(), input, [this] { CloseWindow(); },
+            [this] { if (quit_watcher_) quit_watcher_->SetOpen(false); });
+      });
+    });
+  }
+
+  void OnShutdown() override { quit_watcher_.reset(); }
+
+ private:
+  void CloseWindow() {
+    if (window()) window()->RequestClose();
+    else app_context().QuitFromUIThread();
+  }
+  std::unique_ptr<rrxx_win::QuitWatcher> quit_watcher_;
+
+ public:
+#endif
 
   // Rumble-XX patches chosen in the launcher (rrxx_* cvars): code-patch switches and the two
   // data patches, applied once the XEX is in guest memory and before the game starts.

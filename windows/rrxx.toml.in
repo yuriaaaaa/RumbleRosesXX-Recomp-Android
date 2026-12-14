@@ -1,5 +1,5 @@
 # Rumble Roses XX for Windows (ROG Xbox Ally X) - settings
-# Edit with Notepad, save, then start the game again. true/false, numbers, "text".
+# The launcher that opens first edits these; Notepad works too. true/false, numbers, "text".
 
 # ---- Screen ----
 fullscreen = true
